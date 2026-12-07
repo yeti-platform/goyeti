@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -330,21 +331,36 @@ func TestDFIQ(t *testing.T) {
 		t.Errorf("case-insensitive tag filter: %+v", tagged)
 	}
 
-	// Fetching specific objects omits duplicate YAML by default, and includes
-	// it with YAML: true.
-	fetched, _, err := client.DFIQ(ctx, DFIQOptions{IDs: []string{"dfiq/25530203", "q1091"}})
+	// Fetching by ref, DFIQ ID, UUID and bare key omits duplicate YAML by
+	// default, and includes it with YAML: true.
+	fetched, _, err := client.DFIQ(ctx, DFIQOptions{IDs: []string{
+		"dfiq/25530203", "q1091", "00000000-0000-4000-8000-000000003092", "25530203",
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(fetched) != 2 || fetched[0].DFIQID != "S1091" || fetched[0].YAML != "" || fetched[0].Facets != nil {
-		t.Fatalf("fetched scenario: %+v", fetched[0])
+	if len(fetched) != 3 || fetched[0].DFIQID != "S1091" || fetched[0].YAML != "" || fetched[0].Facets != nil {
+		t.Fatalf("fetched scenario (deduped bare key): %+v", fetched)
 	}
 	if fetched[1].DFIQID != "Q1091" || len(fetched[1].Approaches) != 2 || fetched[1].YAML != "" {
 		t.Fatalf("fetched question: %+v", fetched[1])
 	}
+	if fetched[2].DFIQID != "Q1092" {
+		t.Fatalf("fetched by UUID: %+v", fetched[2])
+	}
 	withYAML, _, err := client.DFIQ(ctx, DFIQOptions{IDs: []string{"dfiq/25530259"}, YAML: true})
 	if err != nil || withYAML[0].YAML == "" {
 		t.Errorf("with YAML: %+v, %v", withYAML, err)
+	}
+
+	// Facet and question roots expand cleanly under --tree and --full-tree.
+	facetTree, _, err := client.DFIQ(ctx, DFIQOptions{IDs: []string{"F1091"}, FullTree: true})
+	if err != nil || len(facetTree[0].Questions) != 2 || len(facetTree[0].Questions[0].Indicators) != 2 {
+		t.Errorf("facet full tree: %+v, %v", facetTree, err)
+	}
+	qTree, _, err := client.DFIQ(ctx, DFIQOptions{IDs: []string{"Q1091"}, FullTree: true})
+	if err != nil || len(qTree[0].Approaches) != 2 || len(qTree[0].Indicators) != 2 {
+		t.Errorf("question full tree: %+v, %v", qTree, err)
 	}
 
 	// --tree walks scenario -> facet -> question as compact summaries.
@@ -390,7 +406,58 @@ func TestDFIQ(t *testing.T) {
 		wantCode(t, err, CodeUsage)
 	}
 	_, _, err = client.DFIQ(ctx, DFIQOptions{IDs: []string{"Q9999"}})
-	wantCode(t, err, CodeNotFound)
+	if e := wantCode(t, err, CodeNotFound); !strings.Contains(e.Hint, "--query") {
+		t.Errorf("not-found hint should mention --query: %+v", e)
+	}
+}
+
+func TestDFIQWarningsAndSearchApproach(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/auth/api-token":
+			w.Write([]byte(`{"access_token":"token"}`))
+		case "/api/v2/search/":
+			w.Write([]byte(`{"sections":[{"type":"dfiq","total":1,"results":[{"id":"9","root_type":"dfiq","type":"question","name":"Suspicious cron","dfiq_id":"Q1091","dfiq_tags":["Linux","Cron"],"description":"Check crontabs"}]}]}`))
+		case "/api/v2/search/semantic":
+			w.Write([]byte(`{"sections":[{"type":"dfiq","total":1,"results":[{"score":0.91,"matched":{"kind":"approach","approach":{"name":"Inspect cron tables with osquery"}},"object_summary":{"id":"9","root_type":"dfiq","type":"question","name":"Suspicious cron","description":"Check crontabs","tags":["Linux"]}}]}]}`))
+		case "/api/v2/dfiq/1":
+			w.Write([]byte(`{"id":"1","root_type":"dfiq","type":"scenario","name":"Huge","dfiq_id":"S1001"}`))
+		case "/api/v2/graph/search":
+			w.Write([]byte(`{"vertices":{},"paths":[],"total":600}`))
+		case "/api/v2/dfiq/search":
+			w.Write([]byte(`{"dfiq":[{"id":"9","root_type":"dfiq","type":"question","name":"Suspicious cron","dfiq_id":"Q1091","dfiq_tags":["Linux"]}],"total":1200}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	client, err := New(Config{URL: server.URL, APIKey: "key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Semantic approach name and keyword dfiq_id merge cleanly.
+	found, _, err := client.Search(ctx, "cron", 0)
+	if err != nil || len(found.Hits) != 1 {
+		t.Fatalf("search: %+v, %v", found, err)
+	}
+	hit := found.Hits[0]
+	if hit.Approach != "Inspect cron tables with osquery" || hit.DFIQID != "Q1091" || !reflect.DeepEqual(hit.FoundBy, []string{"semantic", "keyword"}) {
+		t.Errorf("merged DFIQ hit: %+v", hit)
+	}
+
+	// Graph path cap under --tree emits a warning, not a misleading Truncated hint.
+	_, meta, err := client.DFIQ(ctx, DFIQOptions{IDs: []string{"dfiq/1"}, Tree: true})
+	if err != nil || meta.Truncated != nil || len(meta.Warnings) != 1 || !strings.Contains(meta.Warnings[0], "path cap") {
+		t.Errorf("tree path cap meta: %+v, %v", meta, err)
+	}
+
+	// Tag filtering warns when the server holds more objects than the fetch slice.
+	_, meta, err = client.DFIQ(ctx, DFIQOptions{Tags: []string{"linux"}})
+	if err != nil || len(meta.Warnings) != 1 || !strings.Contains(meta.Warnings[0], "1200") {
+		t.Errorf("tag fetch cap meta: %+v, %v", meta, err)
+	}
 }
 
 func TestErrors(t *testing.T) {

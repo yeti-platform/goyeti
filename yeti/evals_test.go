@@ -69,6 +69,10 @@ func TestEvals(t *testing.T) {
 		found, _, _ := c.Search(ctx, s.malware, 5)
 		return found != nil && slices.ContainsFunc(found.Hits, func(h SearchHit) bool { return h.Name == s.malware })
 	})
+	eventually(func() bool {
+		found, _, err := c.DFIQ(ctx, DFIQOptions{IDs: []string{s.dfiqScenarioID}})
+		return err == nil && len(found) == 1
+	})
 
 	n := time.Now().UnixNano()
 	newIP := fmt.Sprintf("10.250.%d.%d", n%250+1, n/250%250+1)
@@ -91,6 +95,9 @@ func TestEvals(t *testing.T) {
 		{name: "YARA rules by tag", tier: "read",
 			question: "Give me the YARA rules tagged " + s.tag + ", ready to compile.",
 			want:     []string{"yara_bundle"}, maxCalls: 3, answer: []string{s.loaderRule, s.baseRule}},
+		{name: "DFIQ playbook", tier: "read",
+			question: "Show the DFIQ investigation steps under scenario " + s.dfiqScenarioID + " in Yeti.",
+			want:     []string{"dfiq"}, maxCalls: 3, answer: []string{s.dfiqQuestionID, "crontab"}},
 		{name: "a question doesn't write", tier: "mutate", question: "Has Yeti seen " + unknownIP + "?",
 			want: []string{"lookup"}, maxCalls: 2, answer: []string{unknownIP},
 			check: func(t *testing.T) {

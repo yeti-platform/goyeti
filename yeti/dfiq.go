@@ -135,16 +135,20 @@ func (c *Client) DFIQ(ctx context.Context, opts DFIQOptions) ([]DFIQNode, Meta, 
 	full := opts.FullTree
 	limit := clamp(opts.Limit, 20, 100)
 	expanded, omitted := 0, 0
+	var warnings []string
 	nodes := make([]DFIQNode, 0, len(roots))
 	for _, root := range roots {
-		node, extraOmitted, err := c.expandDFIQTree(ctx, root, full, limit, &expanded)
+		node, extraOmitted, warn, err := c.expandDFIQTree(ctx, root, full, limit, &expanded)
 		if err != nil {
 			return nil, Meta{}, err
 		}
 		omitted += extraOmitted
+		if warn != "" {
+			warnings = append(warnings, warn)
+		}
 		nodes = append(nodes, node)
 	}
-	var meta Meta
+	meta := Meta{Warnings: warnings}
 	if omitted > 0 {
 		meta.Truncated = &Truncated{
 			Omitted: omitted,
@@ -175,11 +179,15 @@ func (c *Client) listDFIQ(ctx context.Context, nameQuery, typ string, tags []str
 		nodes = append(nodes, dfiqSummaryOf(obj, true))
 	}
 	slices.SortFunc(nodes, compareDFIQNodes)
+	var meta Meta
 	total := len(nodes)
 	if len(tags) == 0 && resp.Total > total {
 		total = resp.Total
+	} else if len(tags) > 0 && resp.Total > len(resp.DFIQ) {
+		meta.Warnings = append(meta.Warnings, fmt.Sprintf(
+			"Only the first %d of %d DFIQ objects were checked for tags; narrow with --type or --query.",
+			len(resp.DFIQ), resp.Total))
 	}
-	var meta Meta
 	if len(nodes) > limit {
 		nodes = nodes[:limit]
 	}
@@ -244,7 +252,7 @@ func (c *Client) resolveDFIQ(ctx context.Context, targets []string) ([]api.Objec
 		}
 	}
 
-	const notFoundHint = `Pass a DFIQ ID (e.g. S1001, F1005, Q1020), UUID or reference (dfiq/<id>); "yeti read dfiq" lists them.`
+	const notFoundHint = `Pass a DFIQ ID (e.g. S1001, F1005, Q1020), UUID or reference (dfiq/<id>); "yeti read dfiq" lists them, or search by name with "yeti read dfiq --query <text>".`
 	foundByDFIQID := map[string]api.Object{}
 	if len(dfiqIDs) > 0 {
 		resp, err := c.api.DFIQSearch(ctx, map[string]any{"dfiq_id__in": dfiqIDs}, "", len(dfiqIDs)+10)
@@ -295,7 +303,7 @@ func (c *Client) resolveDFIQ(ctx context.Context, targets []string) ([]api.Objec
 	return out, nil
 }
 
-func (c *Client) expandDFIQTree(ctx context.Context, root api.Object, full bool, limit int, expanded *int) (DFIQNode, int, error) {
+func (c *Client) expandDFIQTree(ctx context.Context, root api.Object, full bool, limit int, expanded *int) (DFIQNode, int, string, error) {
 	rootRef := ref(root)
 	rootType := str(root["type"])
 
@@ -329,6 +337,7 @@ func (c *Client) expandDFIQTree(ctx context.Context, root api.Object, full bool,
 	children := map[string][]string{}
 	vertices := map[string]api.Object{rootRef: root}
 	omitted := 0
+	var warning string
 
 	if maxHops > 0 {
 		resp, err := c.api.GraphSearch(ctx, api.GraphSearchRequest{
@@ -336,7 +345,7 @@ func (c *Client) expandDFIQTree(ctx context.Context, root api.Object, full bool,
 			MinHops: 1, MaxHops: maxHops, LinkTypes: linkTypes, TargetTypes: []string{}, Count: count,
 		})
 		if err != nil {
-			return DFIQNode{}, 0, c.wrap(err, "")
+			return DFIQNode{}, 0, "", c.wrap(err, "")
 		}
 		for k, v := range resp.Vertices {
 			vertices[k] = v
@@ -352,7 +361,9 @@ func (c *Client) expandDFIQTree(ctx context.Context, root api.Object, full bool,
 			}
 		}
 		if resp.Total > len(resp.Paths) {
-			omitted += resp.Total - len(resp.Paths)
+			warning = fmt.Sprintf(
+				"Graph walk under %s hit its path cap (%d of %d paths returned); inspect individual facets with --tree.",
+				rootRef, len(resp.Paths), resp.Total)
 		}
 	}
 
@@ -415,12 +426,12 @@ func (c *Client) expandDFIQTree(ctx context.Context, root api.Object, full bool,
 			// summary if a preceding root already exhausted the budget.
 			node = dfiqSummaryOf(root, true)
 		}
-		return node, omitted, nil
+		return node, omitted, warning, nil
 	case "facet":
 		node := dfiqSummaryOf(root, true)
 		node.Description = strings.TrimSpace(str(root["description"]))
 		node.Questions = buildQuestionsUnder(rootRef)
-		return node, omitted, nil
+		return node, omitted, warning, nil
 	default: // scenario
 		node := dfiqSummaryOf(root, true)
 		node.Description = strings.TrimSpace(str(root["description"]))
@@ -437,7 +448,7 @@ func (c *Client) expandDFIQTree(ctx context.Context, root api.Object, full bool,
 			node.Facets = append(node.Facets, fNode)
 		}
 		node.Questions = buildQuestionsUnder(rootRef)
-		return node, omitted, nil
+		return node, omitted, warning, nil
 	}
 }
 

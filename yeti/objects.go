@@ -39,6 +39,7 @@ type Summary struct {
 	// Value is set for observables, Name for other objects.
 	Value       string   `json:"value,omitempty"`
 	Name        string   `json:"name,omitempty"`
+	DFIQID      string   `json:"dfiq_id,omitempty"`
 	Tags        []string `json:"tags,omitempty"`
 	Description string   `json:"description,omitempty"`
 }
@@ -46,12 +47,17 @@ type Summary struct {
 const descriptionLength = 160
 
 func summarize(obj api.Object) Summary {
+	tags := tagNames(obj["tags"])
+	if len(tags) == 0 {
+		tags = tagNames(obj["dfiq_tags"])
+	}
 	return Summary{
 		Ref:         ref(obj),
 		Type:        str(obj["type"]),
 		Value:       str(obj["value"]),
 		Name:        str(obj["name"]),
-		Tags:        tagNames(obj["tags"]),
+		DFIQID:      str(obj["dfiq_id"]),
+		Tags:        tags,
 		Description: shorten(str(obj["description"])),
 	}
 }

@@ -88,6 +88,7 @@ the user's roles on every request.
 | `search <query>` | Objects matching a phrase, by keyword and by meaning. | `POST /search/`, `POST /search/semantic` |
 | `get <ref>` | One object in full. | `GET /{observables,entities,indicators,dfiq}/{id}` |
 | `neighbors <ref>` | Objects linked to one object, within a bounded number of hops. | `POST /graph/search` |
+| `dfiq [id-or-ref]...` | DFIQ scenarios, facets and questions: listed, fetched without duplicate YAML, or expanded as an outline (`--tree`) or with approaches and linked indicators (`--full-tree`). | `GET /dfiq/{id}`, `POST /dfiq/search`, `POST /graph/search` |
 | `yara-bundle` | A compilable YARA bundle for rules given by reference or tag, dependencies included. | `POST /indicators/yara/bundle` |
 | `types` | The object types this server knows, by family. | `GET /system/types` |
 | `tasks [name]...` | Feeds, analytics and exports: enabled, status, last run, schedule. | `POST /tasks/search` |
@@ -95,6 +96,12 @@ the user's roles on every request.
 `lookup` never adds unknown values, although `/graph/match` can. It refangs
 defanged values (`evil[.]example[.]com`, `hxxp://`) and reports the value it
 looked up as `normalized`.
+
+`dfiq` accepts DFIQ IDs (`S1001`, `F1005`, `Q1020`), UUIDs and `dfiq/<id>`
+references. By default it returns only the requested objects, omitting the
+duplicate `dfiq_yaml` field unless `--yaml` is set; `--tree` walks
+`scenario → facet → question` as summaries, and `--full-tree` expands each
+question's approaches, steps and linked indicators, bounded by `--limit`.
 
 ### mutate
 
@@ -226,13 +233,13 @@ source `agent:<name>`, so Yeti's timeline shows what an agent changed.
   images), on every pull request and weekly. Locally:
   `YETI_URL=... YETI_API_KEY=... go test -tags integration ./...`.
 - **Evals**, behind the `evals` build tag: analyst questions put to an agent
-  (Claude Code, `claude -p`) whose only tools are `yeti mcp`'s, over the
-  end-to-end scenario. Each question checks the tools the agent called, that
-  it took no more calls than a good answer needs, what its answer says, and,
-  for writes, what changed in Yeti. Tool names and descriptions are the
-  interface an agent actually reads, so changes to them are measured, not
-  guessed. They cost a few cents a question, so they run on demand, not in
-  CI: `YETI_URL=... YETI_API_KEY=... go test -tags evals -run Evals -v ./yeti/`;
+  (Antigravity CLI, `agy -p`) with `yeti mcp` exposed through a temporary
+  workspace plugin, over the end-to-end scenario. Each question checks the
+  tools the agent called, that it took no more calls than a good answer needs,
+  what its answer says, and, for writes, what changed in Yeti. Tool names and
+  descriptions are the interface an agent actually reads, so changes to them
+  are measured, not guessed. They run on demand, not in CI:
+  `YETI_URL=... YETI_API_KEY=... go test -tags evals -run Evals -v ./yeti/`;
   `GOYETI_EVAL_MODEL` picks the model.
 
 ## Server-side changes that would help

@@ -20,6 +20,9 @@ import (
 var fixtures = map[string]string{
 	"POST /api/v2/graph/match":            "match.json",
 	"GET /api/v2/observables/22898861":    "get_observable.json",
+	"GET /api/v2/dfiq/25530203":           "get_dfiq_scenario.json",
+	"POST /api/v2/dfiq/search":            "dfiq_search.json",
+	"POST /api/v2/graph/search":           "dfiq_graph_search.json",
 	"POST /api/v2/indicators/yara/bundle": "yara_bundle.json",
 	"GET /api/v2/system/types":            "types.json",
 }
@@ -86,6 +89,8 @@ func TestExitCodes(t *testing.T) {
 		err  string
 	}{
 		{[]string{"read", "types"}, env, exitOK, ""},
+		{[]string{"read", "dfiq", "S1091", "--tree"}, env, exitOK, ""},
+		{[]string{"read", "dfiq", "--tree"}, env, exitUsage, yeti.CodeUsage},
 		{[]string{"read", "get", "observables/404"}, env, exitFailed, yeti.CodeNotFound},
 		{[]string{"read", "types"}, map[string]string{}, exitFailed, yeti.CodeConfig},
 		{[]string{"read", "get", "not-a-reference"}, env, exitUsage, yeti.CodeUsage},
@@ -179,8 +184,17 @@ func TestMCPServesTheReadTier(t *testing.T) {
 			t.Errorf("tool %s: read-only %v, description %q", tool.Name, tool.Annotations.ReadOnlyHint, tool.Description)
 		}
 	}
-	if want := "get lookup neighbors search tasks types yara_bundle"; strings.Join(names, " ") != want {
+	if want := "dfiq get lookup neighbors search tasks types yara_bundle"; strings.Join(names, " ") != want {
 		t.Errorf("tools %v, want %s", names, want)
+	}
+
+	dfiqRes, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "dfiq", Arguments: map[string]any{"ids": []string{"S1091"}, "full_tree": true}})
+	if err != nil || dfiqRes.IsError {
+		t.Fatalf("dfiq: %v %+v", err, dfiqRes)
+	}
+	dfiqJSON, _ := json.Marshal(dfiqRes.StructuredContent)
+	if !strings.Contains(string(dfiqJSON), `"dfiq_id":"Q1091"`) || !strings.Contains(string(dfiqJSON), `"approaches"`) {
+		t.Errorf("dfiq full_tree returned %s", dfiqJSON)
 	}
 
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "lookup", Arguments: map[string]any{"values": []string{"203.0.113.7"}}})
@@ -268,7 +282,7 @@ var mutateTools = map[string]bool{"add_observables": false, "add_entity": false,
 
 func TestMCPMutateTier(t *testing.T) {
 	writing, count := writingTools(t, mcpSession(t, "mutate"))
-	if count != 14 || !reflect.DeepEqual(writing, mutateTools) {
+	if count != 15 || !reflect.DeepEqual(writing, mutateTools) {
 		t.Errorf("%d tools; writing tools and whether they're destructive: %v", count, writing)
 	}
 }
@@ -280,7 +294,7 @@ func TestMCPAdminTier(t *testing.T) {
 	for k, v := range mutateTools {
 		want[k] = v
 	}
-	if count != 19 || !reflect.DeepEqual(writing, want) {
+	if count != 20 || !reflect.DeepEqual(writing, want) {
 		t.Errorf("%d tools; writing tools and whether they're destructive: %v", count, writing)
 	}
 

@@ -152,6 +152,8 @@ type SearchHit struct {
 	FoundBy []string `json:"found_by"`
 	// Score is the semantic similarity, from 0 to 1, when found by meaning.
 	Score float64 `json:"score,omitempty"`
+	// Approach is the DFIQ approach name when semantic search matched one.
+	Approach string `json:"approach,omitempty"`
 }
 
 // SearchResult is what a search found.
@@ -189,11 +191,16 @@ func (c *Client) Search(ctx context.Context, query string, limit int) (*SearchRe
 	for _, section := range semantic {
 		for _, r := range section.Results {
 			s := r.Summary
+			var approach string
+			if r.Matched.Kind == "approach" && r.Matched.Approach != nil {
+				approach = r.Matched.Approach.Name
+			}
 			semanticHits = append(semanticHits, SearchHit{
 				Summary: Summary{Ref: collections[s.RootType] + "/" + s.ID, Type: s.Type, Name: s.Name,
 					Tags: sortedCopy(s.Tags), Description: shorten(s.Description)},
-				FoundBy: []string{"semantic"},
-				Score:   r.Score,
+				FoundBy:  []string{"semantic"},
+				Score:    r.Score,
+				Approach: approach,
 			})
 		}
 	}
@@ -211,6 +218,9 @@ func (c *Client) Search(ctx context.Context, query string, limit int) (*SearchRe
 			summary := summarize(obj)
 			if i, seen := index[summary.Ref]; seen {
 				hits[i].FoundBy = append(hits[i].FoundBy, "keyword")
+				if hits[i].DFIQID == "" {
+					hits[i].DFIQID = summary.DFIQID
+				}
 				continue
 			}
 			index[summary.Ref] = len(hits)

@@ -15,11 +15,18 @@ const (
 		"with a 0-1 score."
 
 	getDescription = "Get one Yeti object in full: every field, including context and tag expiry. Takes a " +
-		"reference such as observables/123 or entities/45, as returned by lookup, search and neighbors."
+		"reference such as observables/123 or entities/45, as returned by lookup, search and neighbors. " +
+		"Only needed when those tools didn't already return the field you need."
 
 	neighborsDescription = "List the objects linked to one Yeti object, through relationships such as " +
 		"\"uses\" or \"c2\", up to 3 hops away. Use it to pivot: from a malware to its infrastructure, " +
 		"from an IP to the actor behind it. Narrow with link types, target types and direction."
+
+	dfiqDescription = "List, fetch or expand DFIQ forensic investigation playbooks (scenarios, facets and " +
+		"questions). With no IDs, lists matching DFIQ objects (scenarios first). With IDs (e.g. S1001, " +
+		"F1005, Q1020, a UUID or dfiq/45), returns only those objects without duplicate YAML; add " +
+		"tree for a compact scenario -> facet -> question outline, or full_tree (--full-tree) to " +
+		"return the full playbook with approaches, steps and linked indicators in one call."
 
 	yaraBundleDescription = "Build a compilable YARA source from YARA rules in Yeti, given by reference " +
 		"(indicators/123) or by tag, with every rule they depend on."

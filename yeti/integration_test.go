@@ -45,6 +45,9 @@ type scenario struct {
 	malwareRef, actorRef      string
 	tag, baseRule, loaderRule string
 	loaderRef                 string
+	dfiqScenarioID            string
+	dfiqScenarioRef           string
+	dfiqQuestionID            string
 }
 
 func seed(t *testing.T, c *Client) *scenario {
@@ -104,6 +107,25 @@ func seed(t *testing.T, c *Client) *scenario {
 	post("/indicators/", map[string]any{"indicator": map[string]any{"type": "regex", "name": "goyeti_subdomains_" + run,
 		"diamond": "infrastructure", "location": "network",
 		"pattern": `\.` + strings.ReplaceAll(s.host, ".", `\.`) + `$`}})
+
+	s.dfiqScenarioID = "S1" + run
+	facetID := "F1" + run
+	s.dfiqQuestionID = "Q1" + run + "1"
+	question2ID := "Q1" + run + "2"
+	uuidBase := now % 100_000_000_000
+	dfiqScenario := post("/dfiq/from_yaml", map[string]any{"dfiq_yaml": fmt.Sprintf(
+		"name: GoyetiScenario%s\ntype: scenario\ndescription: Scenario seeded by goyeti e2e.\nid: %s\nuuid: 00000000-0000-4000-8000-%011d1\ndfiq_version: 1.1.0\ntags:\n  - %s\n",
+		run, s.dfiqScenarioID, uuidBase, s.tag)})
+	s.dfiqScenarioRef = "dfiq/" + str(dfiqScenario["id"])
+	post("/dfiq/from_yaml", map[string]any{"dfiq_yaml": fmt.Sprintf(
+		"name: GoyetiFacet%s\ntype: facet\ndescription: Facet seeded by goyeti e2e.\nid: %s\nuuid: 00000000-0000-4000-8000-%011d2\ndfiq_version: 1.1.0\nparent_ids:\n  - %s\ntags:\n  - %s\n",
+		run, facetID, uuidBase, s.dfiqScenarioID, s.tag)})
+	post("/dfiq/from_yaml", map[string]any{"update_indicators": true, "dfiq_yaml": fmt.Sprintf(
+		"name: GoyetiQuestionA%s\ntype: question\ndescription: First question.\nid: %s\nuuid: 00000000-0000-4000-8000-%011d3\ndfiq_version: 1.1.0\nparent_ids:\n  - %s\ntags:\n  - %s\napproaches:\n  - name: Check with osquery\n    description: Query crontab.\n    tags:\n      - osquery\n    steps:\n      - name: GoyetiStep%s\n        stage: collection\n        type: osquery-query\n        value: SELECT * FROM crontab WHERE path LIKE '%%%s%%';\n",
+		run, s.dfiqQuestionID, uuidBase, facetID, s.tag, run, run)})
+	post("/dfiq/from_yaml", map[string]any{"dfiq_yaml": fmt.Sprintf(
+		"name: GoyetiQuestionB%s\ntype: question\ndescription: Second question.\nid: %s\nuuid: 00000000-0000-4000-8000-%011d4\ndfiq_version: 1.1.0\nparent_ids:\n  - %s\ntags:\n  - %s\n",
+		run, question2ID, uuidBase, facetID, s.tag)})
 	return s
 }
 
@@ -269,10 +291,51 @@ func TestEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for family, want := range map[string]string{"observables": "ipv4", "entities": "malware", "indicators": "yara"} {
+		for family, want := range map[string]string{"observables": "ipv4", "entities": "malware", "indicators": "yara", "dfiq": "question"} {
 			if !slices.Contains(types[family], want) {
 				t.Errorf("%s types %v lack %s", family, types[family], want)
 			}
+		}
+	})
+
+	t.Run("dfiq", func(t *testing.T) {
+		single, _, err := c.DFIQ(ctx, DFIQOptions{IDs: []string{s.dfiqScenarioRef}})
+		if err != nil || len(single) != 1 || single[0].DFIQID != s.dfiqScenarioID || single[0].YAML != "" || single[0].Facets != nil {
+			t.Fatalf("single scenario by ref: %+v, %v", single, err)
+		}
+
+		tree, _, err := c.DFIQ(ctx, DFIQOptions{IDs: []string{s.dfiqScenarioRef}, Tree: true})
+		if err != nil || len(tree[0].Facets) != 1 || len(tree[0].Facets[0].Questions) != 2 {
+			t.Fatalf("outline tree: %+v, %v", tree, err)
+		}
+		if q := tree[0].Facets[0].Questions[0]; q.ApproachCount != 1 || q.Approaches != nil {
+			t.Errorf("outline question should not expand approaches: %+v", q)
+		}
+
+		full, _, err := c.DFIQ(ctx, DFIQOptions{IDs: []string{s.dfiqScenarioRef}, FullTree: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if q := full[0].Facets[0].Questions[0]; len(q.Approaches) != 1 || len(q.Indicators) != 1 {
+			t.Errorf("full tree question: %+v", q)
+		}
+		capped, meta, err := c.DFIQ(ctx, DFIQOptions{IDs: []string{s.dfiqScenarioRef}, FullTree: true, Limit: 1})
+		if err != nil || len(capped[0].Facets[0].Questions) != 1 || meta.Truncated == nil || meta.Truncated.Omitted != 1 {
+			t.Errorf("capped full tree: %+v, %+v, %v", capped, meta, err)
+		}
+
+		var byID []DFIQNode
+		eventually(func() bool {
+			byID, _, err = c.DFIQ(ctx, DFIQOptions{IDs: []string{strings.ToLower(s.dfiqQuestionID)}, YAML: true})
+			return err == nil && len(byID) == 1
+		})
+		if len(byID) != 1 || byID[0].DFIQID != s.dfiqQuestionID || byID[0].YAML == "" {
+			t.Errorf("by DFIQ ID with YAML: %+v, %v", byID, err)
+		}
+
+		listed, _, err := c.DFIQ(ctx, DFIQOptions{Tags: []string{strings.ToUpper(s.tag)}})
+		if err != nil || len(listed) != 4 || listed[0].Type != "scenario" {
+			t.Errorf("listed by case-folded tag: %+v, %v", listed, err)
 		}
 	})
 }

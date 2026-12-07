@@ -113,9 +113,18 @@ type SemanticSummary struct {
 	Tags        []string `json:"tags"`
 }
 
+// SemanticMatch says which of an object's indexed documents matched.
+type SemanticMatch struct {
+	Kind     string `json:"kind"`
+	Approach *struct {
+		Name string `json:"name"`
+	} `json:"approach"`
+}
+
 // SemanticResult is one semantic match, with its 0-1 similarity score.
 type SemanticResult struct {
 	Score   float64         `json:"score"`
+	Matched SemanticMatch   `json:"matched"`
 	Summary SemanticSummary `json:"object_summary"`
 }
 
@@ -362,4 +371,26 @@ func (c *Client) ToggleTask(ctx context.Context, name string) (*Task, error) {
 		return nil, err
 	}
 	return &task, nil
+}
+
+// DFIQSearchResponse is a page of DFIQ objects and how many matched in all.
+type DFIQSearchResponse struct {
+	DFIQ  []Object `json:"dfiq"`
+	Total int      `json:"total"`
+}
+
+// DFIQSearch searches DFIQ objects by field query and optional DFIQ type.
+func (c *Client) DFIQSearch(ctx context.Context, query map[string]any, typ string, count int) (*DFIQSearchResponse, error) {
+	if query == nil {
+		query = map[string]any{}
+	}
+	body := map[string]any{"query": query, "count": count}
+	if typ != "" {
+		body["type"] = typ
+	}
+	var resp DFIQSearchResponse
+	if err := c.Do(ctx, http.MethodPost, "/dfiq/search", body, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
 }

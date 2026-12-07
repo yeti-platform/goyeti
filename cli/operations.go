@@ -51,6 +51,11 @@ const (
 		"capability, infrastructure or victim); regex and query need a location. A YARA rule takes the " +
 		"name of the rule in its pattern."
 
+	addDFIQDescription = "Add DFIQ scenarios, facets or questions to Yeti from YAML documents, unless they " +
+		"already exist. Documents are sorted parents-first (scenario -> facet -> question) and given a " +
+		"UUIDv4 when omitted. Pass extract_indicators (--extract-indicators) to also create and link " +
+		"Query and ForensicArtifact indicators from question approaches."
+
 	linkDescription = "Link two Yeti objects with a relationship, e.g. an IP to the malware it serves as c2 " +
 		"for, or an actor to the malware it uses. Takes the source's reference, the relationship type " +
 		"and the target's reference. Objects already linked that way are left as they are."

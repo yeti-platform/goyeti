@@ -97,6 +97,7 @@ func TestExitCodes(t *testing.T) {
 		{[]string{"read", "get"}, env, exitUsage, yeti.CodeUsage},
 		{[]string{"read", "bogus"}, env, exitUsage, yeti.CodeUsage},
 		{[]string{"mutate", "add", "bogus"}, env, exitUsage, yeti.CodeUsage},
+		{[]string{"mutate", "add", "dfiq", "/no/such/dfiq.yaml"}, env, exitUsage, yeti.CodeUsage},
 		{[]string{"admin", "delete", "observables/22898861"}, env, exitUsage, yeti.CodeUsage},
 		{[]string{"admin", "bogus"}, env, exitUsage, yeti.CodeUsage},
 		{[]string{"admin", "delete"}, env, exitUsage, yeti.CodeUsage},
@@ -277,12 +278,12 @@ func writingTools(t *testing.T, session *mcp.ClientSession) (map[string]bool, in
 	return writing, len(tools.Tools)
 }
 
-var mutateTools = map[string]bool{"add_observables": false, "add_entity": false, "add_indicator": false, "link": false,
-	"tag": false, "untag": true, "add_context": false}
+var mutateTools = map[string]bool{"add_observables": false, "add_entity": false, "add_indicator": false,
+	"add_dfiq": false, "link": false, "tag": false, "untag": true, "add_context": false}
 
 func TestMCPMutateTier(t *testing.T) {
 	writing, count := writingTools(t, mcpSession(t, "mutate"))
-	if count != 15 || !reflect.DeepEqual(writing, mutateTools) {
+	if count != 16 || !reflect.DeepEqual(writing, mutateTools) {
 		t.Errorf("%d tools; writing tools and whether they're destructive: %v", count, writing)
 	}
 }
@@ -294,7 +295,7 @@ func TestMCPAdminTier(t *testing.T) {
 	for k, v := range mutateTools {
 		want[k] = v
 	}
-	if count != 20 || !reflect.DeepEqual(writing, want) {
+	if count != 21 || !reflect.DeepEqual(writing, want) {
 		t.Errorf("%d tools; writing tools and whether they're destructive: %v", count, writing)
 	}
 

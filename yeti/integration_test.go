@@ -466,6 +466,44 @@ func TestEndToEndMutate(t *testing.T) {
 			t.Errorf("context sources %v", sources)
 		}
 	})
+
+	t.Run("add dfiq", func(t *testing.T) {
+		sID, fID, qID := "S0"+run, "F0"+run, "Q0"+run
+		// Omit uuid on all three to verify client-side UUIDv4 generation on
+		// both Yeti latest (<= 2.12.0) and dev, and pass children before parents.
+		sYAML := fmt.Sprintf("name: GoyetiMutateScenario%s\ntype: scenario\ndescription: Mutate e2e.\nid: %s\ndfiq_version: 1.1.0\ntags:\n  - %s\n", run, sID, tag)
+		fYAML := fmt.Sprintf("name: GoyetiMutateFacet%s\ntype: facet\ndescription: Mutate facet.\nid: %s\ndfiq_version: 1.1.0\nparent_ids:\n  - %s\n", run, fID, sID)
+		qYAML := fmt.Sprintf("name: GoyetiMutateQuestion%s\ntype: question\ndescription: Mutate question.\nid: %s\ndfiq_version: 1.1.0\nparent_ids:\n  - %s\napproaches:\n  - name: Check logs\n    description: Query logs.\n    steps:\n      - name: MutateStep%s\n        stage: collection\n        type: osquery-query\n        value: SELECT * FROM processes WHERE name = 'goyeti_%s';\n", run, qID, fID, run, run)
+
+		dry, meta, err := c.AddDFIQ(ctx, []string{qYAML, fYAML, sYAML}, AddDFIQOptions{DryRun: true})
+		if err != nil || meta.Failed != 0 || !dry.DryRun || !slices.Equal(actions(dry), []string{ActionCreated, ActionCreated, ActionCreated}) {
+			t.Fatalf("dry run: %+v, %+v, %v", dry, meta, err)
+		}
+
+		created, meta, err := c.AddDFIQ(ctx, []string{qYAML, fYAML, sYAML}, AddDFIQOptions{ExtractIndicators: true})
+		if err != nil || meta.Failed != 0 || !slices.Equal(actions(created), []string{ActionCreated, ActionCreated, ActionCreated}) {
+			t.Fatalf("create: %+v, %+v, %v", created, meta, err)
+		}
+		// Immediately re-adding before view indexing must find the objects and
+		// report exists rather than failing.
+		again, meta, err := c.AddDFIQ(ctx, []string{sYAML, fYAML, qYAML}, AddDFIQOptions{})
+		if err != nil || meta.Failed != 0 || !slices.Equal(actions(again), []string{ActionExists, ActionExists, ActionExists}) {
+			t.Fatalf("adding again: %+v, %+v, %v", again, meta, err)
+		}
+		// Verify tree & extracted indicator & generated UUID.
+		full, _, err := c.DFIQ(ctx, DFIQOptions{IDs: []string{created.Changes[0].Ref}, FullTree: true})
+		if err != nil || len(full[0].Facets) != 1 || len(full[0].Facets[0].Questions) != 1 {
+			t.Fatalf("full tree after add: %+v, %v", full, err)
+		}
+		if q := full[0].Facets[0].Questions[0]; !dfiqUUIDPat.MatchString(q.UUID) || len(q.Indicators) != 1 {
+			t.Errorf("added question missing UUID or extracted indicator: %+v", q)
+		}
+
+		bad, meta, err := c.AddDFIQ(ctx, []string{"name: Bad\ntype: scenario\nid: NOTVALID\ndfiq_version: 1.1.0\n"}, AddDFIQOptions{DryRun: true})
+		if err != nil || meta.Failed != 1 || bad.Changes[0].Action != ActionFailed {
+			t.Errorf("invalid DFIQ dry run: %+v, %+v, %v", bad, meta, err)
+		}
+	})
 }
 
 func TestEndToEndAdmin(t *testing.T) {

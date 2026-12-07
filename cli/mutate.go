@@ -26,11 +26,12 @@ would do.`,
 
 	add := &cobra.Command{
 		Use:   "add",
-		Short: "Add observables, an entity or an indicator",
+		Short: "Add observables, an entity, an indicator or DFIQ objects",
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, args []string) error { return cmd.Help() },
 	}
-	add.AddCommand(a.addObservablesCommand(&dryRun), a.addEntityCommand(&dryRun), a.addIndicatorCommand(&dryRun))
+	add.AddCommand(a.addObservablesCommand(&dryRun), a.addEntityCommand(&dryRun), a.addIndicatorCommand(&dryRun),
+		a.addDFIQCommand(&dryRun))
 	mutate.AddCommand(add, a.linkCommand(&dryRun), a.tagCommand(&dryRun, false), a.tagCommand(&dryRun, true),
 		a.addContextCommand(&dryRun))
 	return mutate
@@ -188,6 +189,53 @@ func (a *app) addIndicatorCommand(dryRun *bool) *cobra.Command {
 	cmd.Flags().StringVar(&pattern, "pattern", "", "the pattern: the rule, regex or query itself, or @file")
 	cmd.Flags().StringVar(&diamond, "diamond", "", "the diamond model vertex: adversary, capability, infrastructure or victim")
 	cmd.Flags().StringVar(&location, "location", "", "where the indicator applies, e.g. filesystem or network, for types that need it")
+	return cmd
+}
+
+func (a *app) addDFIQCommand(dryRun *bool) *cobra.Command {
+	var extractIndicators bool
+	cmd := &cobra.Command{
+		Use:   "dfiq [file...]",
+		Short: "Add DFIQ objects from YAML files, unless they exist",
+		Long: addDFIQDescription + `
+
+YAML documents are read from the given file paths (with or without a leading
+"@"), or from standard input when no files are given or the argument is "-".`,
+		Example: "  yeti mutate add dfiq S1001.yaml F1001.yaml Q1001.yaml --extract-indicators\n" +
+			"  yeti mutate add dfiq Q1001.yaml --dry-run\n" +
+			"  cat S1001.yaml | yeti mutate add dfiq",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var yamls []string
+			if len(args) == 0 || (len(args) == 1 && args[0] == "-") {
+				if a.stdinIsTerminal {
+					return a.emit(nil, yeti.Meta{}, &yeti.Error{Code: yeti.CodeUsage, Message: "No DFIQ YAML files were given.",
+						Hint: "Pass one or more DFIQ YAML file paths, or pipe a YAML document on standard input."})
+				}
+				data, err := io.ReadAll(a.stdin)
+				if err != nil {
+					return err
+				}
+				yamls = []string{string(data)}
+			} else {
+				for _, arg := range args {
+					path := strings.TrimPrefix(arg, "@")
+					data, err := os.ReadFile(path)
+					if err != nil {
+						return a.emit(nil, yeti.Meta{}, &yeti.Error{Code: yeti.CodeUsage, Message: err.Error(),
+							Hint: "Pass readable DFIQ YAML file paths, or pipe YAML on standard input."})
+					}
+					yamls = append(yamls, string(data))
+				}
+			}
+			return a.withClient(func(c *yeti.Client) error {
+				return a.emit(c.AddDFIQ(cmd.Context(), yamls, yeti.AddDFIQOptions{
+					ExtractIndicators: extractIndicators,
+					DryRun:            *dryRun,
+				}))
+			})
+		},
+	}
+	cmd.Flags().BoolVar(&extractIndicators, "extract-indicators", false, "extract and link Query and ForensicArtifact indicators from question approaches")
 	return cmd
 }
 

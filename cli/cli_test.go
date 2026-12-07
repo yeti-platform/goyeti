@@ -97,6 +97,8 @@ func TestExitCodes(t *testing.T) {
 		{[]string{"read", "get"}, env, exitUsage, yeti.CodeUsage},
 		{[]string{"read", "bogus"}, env, exitUsage, yeti.CodeUsage},
 		{[]string{"mutate", "add", "bogus"}, env, exitUsage, yeti.CodeUsage},
+		{[]string{"mutate", "add", "dfiq"}, env, exitUsage, yeti.CodeUsage},
+		{[]string{"mutate", "add", "dfiq", "/no/such/dfiq.yaml"}, env, exitUsage, yeti.CodeUsage},
 		{[]string{"admin", "delete", "observables/22898861"}, env, exitUsage, yeti.CodeUsage},
 		{[]string{"admin", "bogus"}, env, exitUsage, yeti.CodeUsage},
 		{[]string{"admin", "delete"}, env, exitUsage, yeti.CodeUsage},
@@ -277,13 +279,34 @@ func writingTools(t *testing.T, session *mcp.ClientSession) (map[string]bool, in
 	return writing, len(tools.Tools)
 }
 
-var mutateTools = map[string]bool{"add_observables": false, "add_entity": false, "add_indicator": false, "link": false,
-	"tag": false, "untag": true, "add_context": false}
+var mutateTools = map[string]bool{"add_observables": false, "add_entity": false, "add_indicator": false,
+	"add_dfiq": false, "link": false, "tag": false, "untag": true, "add_context": false}
 
 func TestMCPMutateTier(t *testing.T) {
-	writing, count := writingTools(t, mcpSession(t, "mutate"))
-	if count != 15 || !reflect.DeepEqual(writing, mutateTools) {
+	session := mcpSession(t, "mutate")
+	writing, count := writingTools(t, session)
+	if count != 16 || !reflect.DeepEqual(writing, mutateTools) {
 		t.Errorf("%d tools; writing tools and whether they're destructive: %v", count, writing)
+	}
+
+	// CLI and MCP add_dfiq both read local YAML file paths.
+	file := t.TempDir() + "/S1091.yaml"
+	if err := os.WriteFile(file, []byte("name: Host intrusion\ntype: scenario\ndescription: desc\nid: S1091\ndfiq_version: 1.1.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"YETI_URL": fakeYeti(t), "YETI_API_KEY": "key"}
+	out, code := runYeti(t, env, "", "mutate", "add", "dfiq", file, "--dry-run")
+	if code != exitOK || !strings.Contains(out, `"action":"exists"`) {
+		t.Errorf("cli add dfiq: exit %d: %s", code, out)
+	}
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "add_dfiq",
+		Arguments: map[string]any{"paths": []string{file}, "dry_run": true}})
+	if err != nil || res.IsError {
+		t.Fatalf("mcp add_dfiq: %v %+v", err, res)
+	}
+	structured, _ := json.Marshal(res.StructuredContent)
+	if !strings.Contains(string(structured), `"action":"exists"`) {
+		t.Errorf("mcp add_dfiq returned %s", structured)
 	}
 }
 
@@ -294,7 +317,7 @@ func TestMCPAdminTier(t *testing.T) {
 	for k, v := range mutateTools {
 		want[k] = v
 	}
-	if count != 20 || !reflect.DeepEqual(writing, want) {
+	if count != 21 || !reflect.DeepEqual(writing, want) {
 		t.Errorf("%d tools; writing tools and whether they're destructive: %v", count, writing)
 	}
 

@@ -110,6 +110,7 @@ question's approaches, steps and linked indicators, bounded by `--limit`.
 | `add observables <value>...` | Creates the values Yeti doesn't know; tags them all. | `POST /graph/match`, `/observables/import/text` or `/observables/bulk`, `/observables/tag` |
 | `add entity <type> <name>` | Creates the entity unless one of that type and name exists; tags it. | `GET /entities/?name=&type=`, `POST /entities/`, `/entities/tag` |
 | `add indicator <type> <name>` | The same for indicators. | `GET /indicators/?name=&type=`, `POST /indicators/`, `/indicators/tag` |
+| `add dfiq <file>...` | Creates DFIQ objects from local YAML files (paths on both CLI and stdio MCP) unless they exist, parents first, generating a UUIDv4 when omitted. | `POST /dfiq/search`, `GET /dfiq/?name=&type=`, `POST /dfiq/validate`, `POST /dfiq/from_yaml` |
 | `link <source> <type> <target>` | Links two objects unless they're linked that way. | `POST /graph/search`, `/graph/add` |
 | `tag`, `untag <ref>... --tag` | Adds or removes tags. | `GET /{collection}/{id}`, `POST /{collection}/tag` |
 | `add-context <ref> name=value...` | Adds context from `agent:<name>`. | `POST /{collection}/{id}/context` |

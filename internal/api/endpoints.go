@@ -394,3 +394,30 @@ func (c *Client) DFIQSearch(ctx context.Context, query map[string]any, typ strin
 	}
 	return &resp, nil
 }
+
+// DFIQValidation is what /dfiq/validate returns for one DFIQ YAML document.
+type DFIQValidation struct {
+	Valid     bool            `json:"valid"`
+	Error     json.RawMessage `json:"error"`
+	ErrorType string          `json:"error_type"`
+}
+
+// ValidateDFIQ checks a DFIQ YAML document without writing it to Yeti.
+func (c *Client) ValidateDFIQ(ctx context.Context, yaml string, checkID bool) (*DFIQValidation, error) {
+	body := map[string]any{"dfiq_yaml": yaml, "check_id": checkID}
+	var resp DFIQValidation
+	if err := c.Do(ctx, http.MethodPost, "/dfiq/validate", body, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// CreateDFIQ creates a DFIQ object from its YAML definition.
+func (c *Client) CreateDFIQ(ctx context.Context, yaml string, updateIndicators bool) (Object, error) {
+	body := map[string]any{"dfiq_yaml": yaml, "update_indicators": updateIndicators}
+	var obj Object
+	if err := c.Do(ctx, http.MethodPost, "/dfiq/from_yaml", body, &obj); err != nil {
+		return nil, err
+	}
+	return obj, nil
+}

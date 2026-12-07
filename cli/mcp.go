@@ -113,6 +113,12 @@ type addIndicatorInput struct {
 	DryRun      bool           `json:"dry_run,omitempty" jsonschema:"say what would change, and change nothing"`
 }
 
+type addDFIQInput struct {
+	Paths             []string `json:"paths" jsonschema:"paths to DFIQ YAML files to add (scenarios, facets or questions); sorted parents-first automatically"`
+	ExtractIndicators bool     `json:"extract_indicators,omitempty" jsonschema:"extract and link Query and ForensicArtifact indicators from question approaches"`
+	DryRun            bool     `json:"dry_run,omitempty" jsonschema:"validate and say what would change, and change nothing"`
+}
+
 type linkInput struct {
 	Source      string `json:"source" jsonschema:"the source's reference, e.g. observables/123"`
 	LinkType    string `json:"link_type" jsonschema:"the relationship, e.g. c2, uses or delivers"`
@@ -237,6 +243,14 @@ func addMutateTools(server *mcp.Server, c *yeti.Client) {
 			fields := withFields(in.Fields, map[string]string{"pattern": in.Pattern, "diamond": in.Diamond,
 				"location": in.Location, "description": in.Description})
 			return reply(c.AddIndicator(ctx, in.Type, in.Name, yeti.AddObjectOptions{Fields: fields, Tags: in.Tags, DryRun: in.DryRun}))
+		})
+	mcp.AddTool(server, &mcp.Tool{Name: "add_dfiq", Description: addDFIQDescription, Annotations: writes("Add DFIQ objects", false, true)},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in addDFIQInput) (*mcp.CallToolResult, any, error) {
+			yamls, err := readDFIQFiles(in.Paths)
+			if err != nil {
+				return reply[*yeti.Changes](nil, yeti.Meta{}, err)
+			}
+			return reply(c.AddDFIQ(ctx, yamls, yeti.AddDFIQOptions{ExtractIndicators: in.ExtractIndicators, DryRun: in.DryRun}))
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "link", Description: linkDescription, Annotations: writes("Link objects", false, true)},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in linkInput) (*mcp.CallToolResult, any, error) {

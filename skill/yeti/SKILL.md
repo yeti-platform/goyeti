@@ -62,6 +62,7 @@ first.
 yeti mutate add observables 203.0.113.7 evil[.]example[.]com --tag campaign-x
 yeti mutate add entity malware Qakbot --description "Banking trojan" --tag loader
 yeti mutate add indicator yara qakbot_loader --pattern @qakbot.yar --diamond capability
+yeti mutate add dfiq S1001.yaml F1001.yaml Q1001.yaml --extract-indicators
 yeti mutate link observables/123 c2 entities/45
 yeti mutate tag observables/123 entities/45 --tag campaign-x
 yeti mutate untag observables/123 --tag false-positive

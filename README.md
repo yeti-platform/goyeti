@@ -23,6 +23,7 @@ yeti read tasks abuse                                # feeds and analytics, and 
 
 yeti mutate add observables 203.0.113.7 --tag campaign-x --dry-run   # what would change
 yeti mutate add entity malware Qakbot --tag loader
+yeti mutate add dfiq S1001.yaml F1001.yaml Q1001.yaml
 yeti mutate link observables/123 c2 entities/45
 yeti mutate add-context entities/45 note="seen in campaign X"
 

@@ -26,11 +26,12 @@ would do.`,
 
 	add := &cobra.Command{
 		Use:   "add",
-		Short: "Add observables, an entity or an indicator",
+		Short: "Add observables, an entity, an indicator or DFIQ objects",
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, args []string) error { return cmd.Help() },
 	}
-	add.AddCommand(a.addObservablesCommand(&dryRun), a.addEntityCommand(&dryRun), a.addIndicatorCommand(&dryRun))
+	add.AddCommand(a.addObservablesCommand(&dryRun), a.addEntityCommand(&dryRun), a.addIndicatorCommand(&dryRun),
+		a.addDFIQCommand(&dryRun))
 	mutate.AddCommand(add, a.linkCommand(&dryRun), a.tagCommand(&dryRun, false), a.tagCommand(&dryRun, true),
 		a.addContextCommand(&dryRun))
 	return mutate
@@ -189,6 +190,50 @@ func (a *app) addIndicatorCommand(dryRun *bool) *cobra.Command {
 	cmd.Flags().StringVar(&diamond, "diamond", "", "the diamond model vertex: adversary, capability, infrastructure or victim")
 	cmd.Flags().StringVar(&location, "location", "", "where the indicator applies, e.g. filesystem or network, for types that need it")
 	return cmd
+}
+
+func (a *app) addDFIQCommand(dryRun *bool) *cobra.Command {
+	var extractIndicators bool
+	cmd := &cobra.Command{
+		Use:   "dfiq <file>...",
+		Short: "Add DFIQ objects from YAML files, unless they exist",
+		Long:  addDFIQDescription,
+		Example: "  yeti mutate add dfiq S1001.yaml F1001.yaml Q1001.yaml --extract-indicators\n" +
+			"  yeti mutate add dfiq Q1001.yaml --dry-run",
+		Args: cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			yamls, err := readDFIQFiles(args)
+			if err != nil {
+				return a.emit(nil, yeti.Meta{}, err)
+			}
+			return a.withClient(func(c *yeti.Client) error {
+				return a.emit(c.AddDFIQ(cmd.Context(), yamls, yeti.AddDFIQOptions{
+					ExtractIndicators: extractIndicators,
+					DryRun:            *dryRun,
+				}))
+			})
+		},
+	}
+	cmd.Flags().BoolVar(&extractIndicators, "extract-indicators", false, "extract and link Query and ForensicArtifact indicators from question approaches")
+	return cmd
+}
+
+// readDFIQFiles reads local DFIQ YAML files for the CLI and stdio MCP server.
+func readDFIQFiles(paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, &yeti.Error{Code: yeti.CodeUsage, Message: "No DFIQ YAML files were given.",
+			Hint: "Pass one or more DFIQ YAML file paths."}
+	}
+	yamls := make([]string, 0, len(paths))
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, &yeti.Error{Code: yeti.CodeUsage, Message: err.Error(),
+				Hint: "Pass readable DFIQ YAML file paths."}
+		}
+		yamls = append(yamls, string(data))
+	}
+	return yamls, nil
 }
 
 func (a *app) linkCommand(dryRun *bool) *cobra.Command {

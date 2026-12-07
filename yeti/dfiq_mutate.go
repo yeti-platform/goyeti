@@ -65,10 +65,10 @@ func (c *Client) AddDFIQ(ctx context.Context, yamls []string, opts AddDFIQOption
 	var wantIDs, wantUUIDs []string
 	for _, d := range drafts {
 		if d.dfiqID != "" {
-			wantIDs = append(wantIDs, d.dfiqID)
+			wantIDs = append(wantIDs, strings.ToUpper(d.dfiqID))
 		}
 		if d.uuid != "" {
-			wantUUIDs = append(wantUUIDs, d.uuid)
+			wantUUIDs = append(wantUUIDs, strings.ToLower(d.uuid))
 		}
 	}
 	existingByID := map[string]api.Object{}
@@ -110,13 +110,16 @@ func (c *Client) AddDFIQ(ctx context.Context, yamls []string, opts AddDFIQOption
 			existing = found
 		}
 		if existing != nil {
-			result.add(Change{
+			change := Change{
 				Item:   d.item,
-				Ref:    ref(existing),
 				Type:   str(existing["type"]),
 				Name:   str(existing["name"]),
 				Action: ActionExists,
-			})
+			}
+			if str(existing["id"]) != "" {
+				change.Ref = ref(existing)
+			}
+			result.add(change)
 			continue
 		}
 
@@ -144,6 +147,13 @@ func (c *Client) AddDFIQ(ctx context.Context, yamls []string, opts AddDFIQOption
 					},
 				})
 				continue
+			}
+			placeholder := api.Object{"type": d.typ, "name": d.name}
+			if d.dfiqID != "" {
+				existingByID[strings.ToUpper(d.dfiqID)] = placeholder
+			}
+			if d.uuid != "" {
+				existingByUUID[strings.ToLower(d.uuid)] = placeholder
 			}
 			result.add(Change{Item: d.item, Type: d.typ, Name: d.name, Action: ActionCreated})
 			continue
@@ -186,20 +196,8 @@ type dfiqHeader struct {
 }
 
 // parseDFIQYAMLHeader reads the top-level type, name, id and uuid scalars from
-// a DFIQ YAML (or JSON) document without re-marshaling it.
+// a DFIQ YAML document without re-marshaling it.
 func parseDFIQYAMLHeader(doc string) dfiqHeader {
-	trimmed := strings.TrimSpace(doc)
-	if strings.HasPrefix(trimmed, "{") {
-		var obj map[string]any
-		if json.Unmarshal([]byte(trimmed), &obj) == nil {
-			return dfiqHeader{
-				typ:    str(obj["type"]),
-				name:   str(obj["name"]),
-				dfiqID: str(obj["id"]),
-				uuid:   str(obj["uuid"]),
-			}
-		}
-	}
 	var h dfiqHeader
 	for _, rawLine := range strings.Split(doc, "\n") {
 		line := strings.TrimRight(rawLine, "\r")
@@ -237,15 +235,28 @@ func unquoteYAMLScalar(s string) string {
 		return ""
 	}
 	if len(s) >= 2 && s[0] == '"' {
-		if end := strings.IndexByte(s[1:], '"'); end >= 0 {
-			if unquoted, err := strconv.Unquote(s[:end+2]); err == nil {
-				return unquoted
+		for i := 1; i < len(s); i++ {
+			if s[i] == '\\' {
+				i++
+				continue
+			}
+			if s[i] == '"' {
+				if unquoted, err := strconv.Unquote(s[:i+1]); err == nil {
+					return unquoted
+				}
+				break
 			}
 		}
 	}
 	if len(s) >= 2 && s[0] == '\'' {
-		if end := strings.IndexByte(s[1:], '\''); end >= 0 {
-			return strings.ReplaceAll(s[1:end+1], "''", "'")
+		for i := 1; i < len(s); i++ {
+			if s[i] == '\'' {
+				if i+1 < len(s) && s[i+1] == '\'' {
+					i++
+					continue
+				}
+				return strings.ReplaceAll(s[1:i], "''", "'")
+			}
 		}
 	}
 	if idx := strings.Index(s, " #"); idx >= 0 {
@@ -254,19 +265,9 @@ func unquoteYAMLScalar(s string) string {
 	return s
 }
 
-// injectDFIQUUID adds a top-level uuid line to a YAML (or JSON) document whose
-// uuid is missing or empty, preserving all other content and formatting.
+// injectDFIQUUID adds a top-level uuid line to a YAML document whose uuid is
+// missing or empty, preserving all other content and formatting.
 func injectDFIQUUID(doc, id string) string {
-	trimmed := strings.TrimSpace(doc)
-	if strings.HasPrefix(trimmed, "{") {
-		var obj map[string]any
-		if json.Unmarshal([]byte(trimmed), &obj) == nil {
-			obj["uuid"] = id
-			if out, err := json.Marshal(obj); err == nil {
-				return string(out)
-			}
-		}
-	}
 	lines := strings.Split(doc, "\n")
 	for i, rawLine := range lines {
 		line := strings.TrimRight(rawLine, "\r")

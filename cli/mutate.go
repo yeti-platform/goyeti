@@ -195,37 +195,16 @@ func (a *app) addIndicatorCommand(dryRun *bool) *cobra.Command {
 func (a *app) addDFIQCommand(dryRun *bool) *cobra.Command {
 	var extractIndicators bool
 	cmd := &cobra.Command{
-		Use:   "dfiq [file...]",
+		Use:   "dfiq <file>...",
 		Short: "Add DFIQ objects from YAML files, unless they exist",
-		Long: addDFIQDescription + `
-
-YAML documents are read from the given file paths (with or without a leading
-"@"), or from standard input when no files are given or the argument is "-".`,
+		Long:  addDFIQDescription,
 		Example: "  yeti mutate add dfiq S1001.yaml F1001.yaml Q1001.yaml --extract-indicators\n" +
-			"  yeti mutate add dfiq Q1001.yaml --dry-run\n" +
-			"  cat S1001.yaml | yeti mutate add dfiq",
+			"  yeti mutate add dfiq Q1001.yaml --dry-run",
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var yamls []string
-			if len(args) == 0 || (len(args) == 1 && args[0] == "-") {
-				if a.stdinIsTerminal {
-					return a.emit(nil, yeti.Meta{}, &yeti.Error{Code: yeti.CodeUsage, Message: "No DFIQ YAML files were given.",
-						Hint: "Pass one or more DFIQ YAML file paths, or pipe a YAML document on standard input."})
-				}
-				data, err := io.ReadAll(a.stdin)
-				if err != nil {
-					return err
-				}
-				yamls = []string{string(data)}
-			} else {
-				for _, arg := range args {
-					path := strings.TrimPrefix(arg, "@")
-					data, err := os.ReadFile(path)
-					if err != nil {
-						return a.emit(nil, yeti.Meta{}, &yeti.Error{Code: yeti.CodeUsage, Message: err.Error(),
-							Hint: "Pass readable DFIQ YAML file paths, or pipe YAML on standard input."})
-					}
-					yamls = append(yamls, string(data))
-				}
+			yamls, err := readDFIQFiles(args)
+			if err != nil {
+				return a.emit(nil, yeti.Meta{}, err)
 			}
 			return a.withClient(func(c *yeti.Client) error {
 				return a.emit(c.AddDFIQ(cmd.Context(), yamls, yeti.AddDFIQOptions{
@@ -237,6 +216,24 @@ YAML documents are read from the given file paths (with or without a leading
 	}
 	cmd.Flags().BoolVar(&extractIndicators, "extract-indicators", false, "extract and link Query and ForensicArtifact indicators from question approaches")
 	return cmd
+}
+
+// readDFIQFiles reads local DFIQ YAML files for the CLI and stdio MCP server.
+func readDFIQFiles(paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, &yeti.Error{Code: yeti.CodeUsage, Message: "No DFIQ YAML files were given.",
+			Hint: "Pass one or more DFIQ YAML file paths."}
+	}
+	yamls := make([]string, 0, len(paths))
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, &yeti.Error{Code: yeti.CodeUsage, Message: err.Error(),
+				Hint: "Pass readable DFIQ YAML file paths."}
+		}
+		yamls = append(yamls, string(data))
+	}
+	return yamls, nil
 }
 
 func (a *app) linkCommand(dryRun *bool) *cobra.Command {

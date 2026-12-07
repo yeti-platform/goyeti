@@ -295,12 +295,14 @@ func TestAddDFIQ(t *testing.T) {
 	var createdOrder []string
 	var sentYAMLs []string
 	var sentUpdateIndicators []bool
+	var lastSearchBody map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/api/v2/auth/api-token":
 			w.Write([]byte(`{"access_token":"token"}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v2/dfiq/search":
-			w.Write([]byte(`{"dfiq":[{"id":"10","root_type":"dfiq","type":"scenario","name":"Existing","dfiq_id":"S1001","uuid":"00000000-0000-4000-8000-000000000001"}],"total":1}`))
+			json.NewDecoder(r.Body).Decode(&lastSearchBody)
+			w.Write([]byte(`{"dfiq":[{"id":"10","root_type":"dfiq","type":"scenario","name":"Existing","dfiq_id":"S1001","uuid":"00000000-0000-4000-8000-0000000000ab"}],"total":1}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v2/dfiq/":
 			w.WriteHeader(http.StatusNotFound)
 			w.Write([]byte(`{"detail":"Not found"}`))
@@ -345,19 +347,20 @@ func TestAddDFIQ(t *testing.T) {
 	existingYAML := "name: Existing\ntype: scenario\ndescription: desc\nid: S1001\ndfiq_version: 1.1.0\n"
 	badYAML := "name: Broken\ntype: scenario\nid: S1099\ndfiq_version: bad_version\n"
 
-	// Dry run validates without creating anything.
-	dry, meta, err := client.AddDFIQ(ctx, []string{existingYAML, scenarioYAML, badYAML}, AddDFIQOptions{DryRun: true})
+	// Dry run validates without creating anything, and deduplicates duplicates
+	// within the same batch.
+	dry, meta, err := client.AddDFIQ(ctx, []string{existingYAML, scenarioYAML, scenarioYAML, badYAML}, AddDFIQOptions{DryRun: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !dry.DryRun || len(createdOrder) != 0 || meta.Failed != 1 {
 		t.Fatalf("dry run: %+v, meta=%+v, created=%v", dry, meta, createdOrder)
 	}
-	if got := actions(dry); !reflect.DeepEqual(got, []string{ActionExists, ActionCreated, ActionFailed}) {
+	if got := actions(dry); !reflect.DeepEqual(got, []string{ActionExists, ActionCreated, ActionExists, ActionFailed}) {
 		t.Errorf("dry run actions %v", got)
 	}
-	if !strings.Contains(dry.Changes[2].Error.Message, "dfiq_version: Invalid DFIQ version") {
-		t.Errorf("pydantic validation error: %+v", dry.Changes[2].Error)
+	if !strings.Contains(dry.Changes[3].Error.Message, "dfiq_version: Invalid DFIQ version") {
+		t.Errorf("pydantic validation error: %+v", dry.Changes[3].Error)
 	}
 
 	// Out-of-order inputs (question, facet, scenario, duplicate scenario) sort
@@ -382,9 +385,25 @@ func TestAddDFIQ(t *testing.T) {
 			t.Errorf("item %d update_indicators was false", i)
 		}
 	}
-	// Indented approach/step names and types must not overwrite top-level fields.
+	// Indented approach/step names and types must not overwrite top-level fields,
+	// and escaped quotes inside quoted YAML scalars must unescape intact.
 	if h := parseDFIQYAMLHeader(questionYAML); h.name != "New Question" || h.typ != "question" {
 		t.Errorf("top-level header misparsed: %+v", h)
+	}
+	if h := parseDFIQYAMLHeader("name: 'What''s in cron?' # comment\ntype: question\n"); h.name != "What's in cron?" {
+		t.Errorf("single-quoted scalar with escaped quote: %+v", h)
+	}
+	if h := parseDFIQYAMLHeader("name: \"Check \\\"run\\\" keys\" # comment\ntype: question\n"); h.name != `Check "run" keys` {
+		t.Errorf("double-quoted scalar with escaped quotes: %+v", h)
+	}
+	// Uppercase UUID is lowercased in uuid__in and matches existing stored UUID.
+	upperUUID := "name: Existing Renamed\ntype: scenario\ndescription: d\nid: S1099\nuuid: 00000000-0000-4000-8000-0000000000AB\ndfiq_version: 1.1.0\n"
+	byUpper, _, err := client.AddDFIQ(ctx, []string{upperUUID}, AddDFIQOptions{DryRun: true})
+	if err != nil || byUpper.Changes[0].Action != ActionExists {
+		t.Errorf("uppercase UUID lookup: %+v, %v", byUpper, err)
+	}
+	if q, _ := lastSearchBody["query"].(map[string]any); !reflect.DeepEqual(q["uuid__in"], []any{"00000000-0000-4000-8000-0000000000ab"}) {
+		t.Errorf("uuid__in query was not lowercased: %v", lastSearchBody)
 	}
 
 	_, _, err = client.AddDFIQ(ctx, []string{" ", ""}, AddDFIQOptions{})

@@ -39,9 +39,13 @@ tier: `yeti read …` never changes anything in Yeti; `yeti mutate …` adds to 
    yeti read get entities/45                              # every field
    ```
 
-4. **Detection content.**
+4. **Investigation playbooks (DFIQ) and detection content.**
 
    ```
+   yeti read dfiq --type scenario                          # available playbooks
+   yeti read dfiq S1001 --tree                             # scenario -> facets -> questions outline
+   yeti read dfiq Q1020 Q1024                              # full approaches and steps for chosen questions
+   yeti read dfiq F1005 --full-tree                        # expand all questions and linked indicators under a facet
    yeti read yara-bundle --tag emotet --raw > emotet.yar
    yeti read yara-bundle indicators/67 indicators/68
    ```

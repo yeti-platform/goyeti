@@ -61,6 +61,17 @@ type neighborsInput struct {
 	Limit       int      `json:"limit,omitempty" jsonschema:"most paths to return; default 20, at most 100"`
 }
 
+type dfiqInput struct {
+	IDs      []string `json:"ids,omitempty" jsonschema:"DFIQ IDs (S1001, F1005, Q1020), UUIDs or dfiq/<id> references; omit to list DFIQ objects"`
+	Query    string   `json:"query,omitempty" jsonschema:"when listing, keep objects whose name contains this text, ignoring case"`
+	Type     string   `json:"type,omitempty" jsonschema:"when listing, keep one type: scenario, facet or question"`
+	Tags     []string `json:"tags,omitempty" jsonschema:"when listing, keep objects with these DFIQ tags, ignoring case"`
+	Tree     bool     `json:"tree,omitempty" jsonschema:"walk scenario -> facet -> question below each object in ids as a compact outline"`
+	FullTree bool     `json:"full_tree,omitempty" jsonschema:"walk scenario -> facet -> question below each object in ids with approaches, steps and linked indicators"`
+	YAML     bool     `json:"yaml,omitempty" jsonschema:"include each requested object's raw DFIQ YAML"`
+	Limit    int      `json:"limit,omitempty" jsonschema:"most objects to list (default 50, at most 200), or questions to expand with full_tree (default 20, at most 100)"`
+}
+
 type yaraBundleInput struct {
 	Refs        []string `json:"refs,omitempty" jsonschema:"references of YARA rules, e.g. indicators/67"`
 	Tags        []string `json:"tags,omitempty" jsonschema:"include the YARA rules with these tags"`
@@ -182,6 +193,11 @@ func newMCPServer(c *yeti.Client, tier string) *mcp.Server {
 		func(ctx context.Context, _ *mcp.CallToolRequest, in neighborsInput) (*mcp.CallToolResult, any, error) {
 			return reply(c.Neighbors(ctx, in.Ref, yeti.NeighborsOptions{Hops: in.Hops, Direction: in.Direction,
 				LinkTypes: in.LinkTypes, TargetTypes: in.TargetTypes, Limit: in.Limit}))
+		})
+	mcp.AddTool(server, &mcp.Tool{Name: "dfiq", Description: dfiqDescription, Annotations: readOnly("DFIQ playbooks")},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in dfiqInput) (*mcp.CallToolResult, any, error) {
+			return reply(c.DFIQ(ctx, yeti.DFIQOptions{IDs: in.IDs, Query: in.Query, Type: in.Type,
+				Tags: in.Tags, Tree: in.Tree, FullTree: in.FullTree, YAML: in.YAML, Limit: in.Limit}))
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "yara_bundle", Description: yaraBundleDescription, Annotations: readOnly("YARA bundle")},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in yaraBundleInput) (*mcp.CallToolResult, any, error) {

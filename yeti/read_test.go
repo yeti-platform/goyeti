@@ -77,6 +77,9 @@ var recorded = map[string]route{
 	"POST /api/v2/search/semantic":        {fixture: "semantic_results.json"},
 	"GET /api/v2/observables/22898861":    {fixture: "get_observable.json"},
 	"GET /api/v2/observables/404":         {status: 404, fixture: "get_missing.json"},
+	"GET /api/v2/dfiq/25530203":           {fixture: "get_dfiq_scenario.json"},
+	"GET /api/v2/dfiq/25530259":           {fixture: "get_dfiq_question.json"},
+	"POST /api/v2/dfiq/search":            {fixture: "dfiq_search.json"},
 	"POST /api/v2/graph/search":           {fixture: "graph_search.json"},
 	"POST /api/v2/indicators/yara/bundle": {fixture: "yara_bundle.json"},
 	"GET /api/v2/system/types":            {fixture: "types.json"},
@@ -298,6 +301,96 @@ func TestTypes(t *testing.T) {
 	if len(types["observables"]) != 33 || types["observables"][0] != "asn" {
 		t.Errorf("got %v", types)
 	}
+}
+
+func TestDFIQ(t *testing.T) {
+	client, _ := newTestClient(t, map[string]route{
+		"POST /api/v2/graph/search": {fixture: "dfiq_graph_search.json"},
+	})
+	ctx := context.Background()
+
+	// Listing ranks scenarios before facets and questions, filters tags
+	// ignoring case, and reports truncation.
+	listed, meta, err := client.DFIQ(ctx, DFIQOptions{Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 2 || listed[0].DFIQID != "S1091" || listed[1].DFIQID != "F1091" {
+		t.Fatalf("listed %+v", listed)
+	}
+	if meta.Truncated == nil || meta.Truncated.Omitted != 2 {
+		t.Errorf("truncated %+v, want 2 omitted", meta.Truncated)
+	}
+
+	tagged, _, err := client.DFIQ(ctx, DFIQOptions{Tags: []string{"cron"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tagged) != 1 || tagged[0].DFIQID != "Q1091" || tagged[0].ApproachCount != 2 || tagged[0].Approaches != nil {
+		t.Errorf("case-insensitive tag filter: %+v", tagged)
+	}
+
+	// Fetching specific objects omits duplicate YAML by default, and includes
+	// it with YAML: true.
+	fetched, _, err := client.DFIQ(ctx, DFIQOptions{IDs: []string{"dfiq/25530203", "q1091"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fetched) != 2 || fetched[0].DFIQID != "S1091" || fetched[0].YAML != "" || fetched[0].Facets != nil {
+		t.Fatalf("fetched scenario: %+v", fetched[0])
+	}
+	if fetched[1].DFIQID != "Q1091" || len(fetched[1].Approaches) != 2 || fetched[1].YAML != "" {
+		t.Fatalf("fetched question: %+v", fetched[1])
+	}
+	withYAML, _, err := client.DFIQ(ctx, DFIQOptions{IDs: []string{"dfiq/25530259"}, YAML: true})
+	if err != nil || withYAML[0].YAML == "" {
+		t.Errorf("with YAML: %+v, %v", withYAML, err)
+	}
+
+	// --tree walks scenario -> facet -> question as compact summaries.
+	tree, meta, err := client.DFIQ(ctx, DFIQOptions{IDs: []string{"dfiq/25530203"}, Tree: true})
+	if err != nil || meta.Truncated != nil {
+		t.Fatalf("tree: %v, %+v", err, meta)
+	}
+	if len(tree[0].Facets) != 1 || tree[0].Facets[0].DFIQID != "F1091" || len(tree[0].Facets[0].Questions) != 2 {
+		t.Fatalf("tree shape: %+v", tree[0])
+	}
+	if q := tree[0].Facets[0].Questions[0]; q.DFIQID != "Q1091" || q.ApproachCount != 2 || q.Approaches != nil || q.Indicators != nil {
+		t.Errorf("outline question should not expand approaches or indicators: %+v", q)
+	}
+
+	// --full-tree expands approaches, steps and linked indicators, bounded by Limit.
+	full, meta, err := client.DFIQ(ctx, DFIQOptions{IDs: []string{"dfiq/25530203"}, FullTree: true})
+	if err != nil || meta.Truncated != nil {
+		t.Fatalf("full tree: %v, %+v", err, meta)
+	}
+	q1 := full[0].Facets[0].Questions[0]
+	if len(q1.Approaches) != 2 || len(q1.Approaches[0].Steps) != 1 || len(q1.Indicators) != 2 {
+		t.Errorf("expanded Q1091: %+v", q1)
+	}
+
+	capped, meta, err := client.DFIQ(ctx, DFIQOptions{IDs: []string{"dfiq/25530203"}, FullTree: true, Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(capped[0].Facets[0].Questions) != 1 || meta.Truncated == nil || meta.Truncated.Omitted != 1 {
+		t.Errorf("capped full tree: questions=%d, truncated=%+v", len(capped[0].Facets[0].Questions), meta.Truncated)
+	}
+
+	// Usage and not-found checks.
+	for _, bad := range []DFIQOptions{
+		{Type: "playbook"},
+		{Tree: true},
+		{YAML: true},
+		{IDs: []string{"S1091"}, Type: "scenario"},
+		{IDs: []string{"S1091"}, Tree: true, YAML: true},
+		{IDs: []string{"entities/45"}},
+	} {
+		_, _, err = client.DFIQ(ctx, bad)
+		wantCode(t, err, CodeUsage)
+	}
+	_, _, err = client.DFIQ(ctx, DFIQOptions{IDs: []string{"Q9999"}})
+	wantCode(t, err, CodeNotFound)
 }
 
 func TestErrors(t *testing.T) {

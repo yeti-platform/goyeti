@@ -156,7 +156,7 @@ Configure with YETI_URL and YETI_API_KEY, and optionally YETI_AGENT_NAME.`,
 		RunE: func(cmd *cobra.Command, args []string) error { return cmd.Help() },
 	}
 	read.AddCommand(a.lookupCommand(), a.searchCommand(), a.getCommand(), a.neighborsCommand(),
-		a.yaraBundleCommand(), a.typesCommand(), a.tasksCommand())
+		a.dfiqCommand(), a.yaraBundleCommand(), a.typesCommand(), a.tasksCommand())
 	root.AddCommand(read, a.mutateCommand(), a.adminCommand(), a.mcpCommand())
 	return root
 }
@@ -256,6 +256,34 @@ func (a *app) neighborsCommand() *cobra.Command {
 	flags.StringSliceVar(&opts.LinkTypes, "link-type", nil, "keep only these relationship types (repeat or comma-separate)")
 	flags.StringSliceVar(&opts.TargetTypes, "target-type", nil, "keep only these object types or families, e.g. malware or observable")
 	flags.IntVar(&opts.Limit, "limit", 0, "most paths to return (default 20, at most 100)")
+	return cmd
+}
+
+func (a *app) dfiqCommand() *cobra.Command {
+	var opts yeti.DFIQOptions
+	cmd := &cobra.Command{
+		Use:   "dfiq [id-or-reference...]",
+		Short: "List, fetch or expand DFIQ scenarios, facets and questions",
+		Long:  dfiqDescription,
+		Example: "  yeti read dfiq --type scenario\n" +
+			"  yeti read dfiq S1001 --tree\n" +
+			"  yeti read dfiq Q1020 Q1024\n" +
+			"  yeti read dfiq F1005 --full-tree",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			opts.IDs = args
+			return a.withClient(func(c *yeti.Client) error {
+				return a.emit(c.DFIQ(cmd.Context(), opts))
+			})
+		},
+	}
+	flags := cmd.Flags()
+	flags.StringVar(&opts.Type, "type", "", "keep one DFIQ type when listing: scenario, facet or question")
+	flags.StringVar(&opts.Query, "query", "", "keep objects whose name contains this text when listing")
+	flags.StringSliceVar(&opts.Tags, "tag", nil, "keep objects with these DFIQ tags when listing")
+	flags.BoolVar(&opts.Tree, "tree", false, "walk scenario -> facet -> question below each object as a compact outline")
+	flags.BoolVar(&opts.FullTree, "full-tree", false, "walk scenario -> facet -> question and expand approaches, steps and linked indicators")
+	flags.BoolVar(&opts.YAML, "yaml", false, "include each requested object's raw DFIQ YAML")
+	flags.IntVar(&opts.Limit, "limit", 0, "most objects to list (default 50, at most 200), or questions to expand with --full-tree (default 20, at most 100)")
 	return cmd
 }
 

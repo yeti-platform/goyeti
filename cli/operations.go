@@ -21,6 +21,12 @@ const (
 		"\"uses\" or \"c2\", up to 3 hops away. Use it to pivot: from a malware to its infrastructure, " +
 		"from an IP to the actor behind it. Narrow with link types, target types and direction."
 
+	dfiqDescription = "List, fetch or expand DFIQ forensic investigation playbooks (scenarios, facets and " +
+		"questions). With no IDs, lists matching DFIQ objects (scenarios first). With IDs (e.g. S1001, " +
+		"F1005, Q1020, a UUID or dfiq/45), returns only those objects without duplicate YAML; add " +
+		"tree for a compact scenario -> facet -> question outline, or full_tree (--full-tree) to " +
+		"expand approaches, steps and linked indicators."
+
 	yaraBundleDescription = "Build a compilable YARA source from YARA rules in Yeti, given by reference " +
 		"(indicators/123) or by tag, with every rule they depend on."
 

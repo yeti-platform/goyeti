@@ -16,6 +16,7 @@ yeti read lookup 203.0.113.7 evil[.]example[.]com   # what Yeti knows about thes
 yeti read search emotet                              # objects by keyword and by meaning
 yeti read neighbors entities/45 --hops 2             # pivot through the graph
 yeti read get entities/45                            # one object in full
+yeti read dfiq S1001 --tree                          # DFIQ scenario -> facets -> questions outline
 yeti read yara-bundle --tag emotet --raw > emotet.yar
 yeti read types                                      # the object types the server knows
 yeti read tasks abuse                                # feeds and analytics, and how their last run went

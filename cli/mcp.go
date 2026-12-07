@@ -174,8 +174,10 @@ func writes(title string, destructive, idempotent bool) *mcp.ToolAnnotations {
 func newMCPServer(c *yeti.Client, tier string) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "yeti", Version: yeti.Version}, &mcp.ServerOptions{
 		Instructions: "Tools for the Yeti threat intelligence platform. Start with lookup for observable " +
-			"values (IPs, domains, hashes) and search for names and topics; follow references " +
-			"(observables/123, entities/45) with get and neighbors.",
+			"values (IPs, domains, hashes), search for names and topics, and dfiq for DFIQ playbooks. " +
+			"Stop as soon as a tool answers the question: only call get or neighbors when you need " +
+			"fields or links the previous result didn't already include, and don't re-read objects " +
+			"after a write succeeds.",
 	})
 	mcp.AddTool(server, &mcp.Tool{Name: "lookup", Description: lookupDescription, Annotations: readOnly("Look up observables")},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in lookupInput) (*mcp.CallToolResult, any, error) {

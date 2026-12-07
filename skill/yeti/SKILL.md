@@ -50,7 +50,7 @@ tier: `yeti read …` never changes anything in Yeti; `yeti mutate …` adds to 
    yeti read yara-bundle indicators/67 indicators/68
    ```
 
-`yeti read types` lists the object types, for `--target-type`.
+`yeti read types` lists the object types, for `--target-type`. Stop once a command answers the question — `lookup`, `neighbors` and `dfiq --full-tree` already return summaries and links, so only call `get` when you need a field they omit.
 
 ## Record findings
 

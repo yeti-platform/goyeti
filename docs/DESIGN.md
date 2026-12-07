@@ -233,13 +233,13 @@ source `agent:<name>`, so Yeti's timeline shows what an agent changed.
   images), on every pull request and weekly. Locally:
   `YETI_URL=... YETI_API_KEY=... go test -tags integration ./...`.
 - **Evals**, behind the `evals` build tag: analyst questions put to an agent
-  (Claude Code, `claude -p`) whose only tools are `yeti mcp`'s, over the
-  end-to-end scenario. Each question checks the tools the agent called, that
-  it took no more calls than a good answer needs, what its answer says, and,
-  for writes, what changed in Yeti. Tool names and descriptions are the
-  interface an agent actually reads, so changes to them are measured, not
-  guessed. They cost a few cents a question, so they run on demand, not in
-  CI: `YETI_URL=... YETI_API_KEY=... go test -tags evals -run Evals -v ./yeti/`;
+  (Antigravity CLI, `agy -p`) with `yeti mcp` exposed through a temporary
+  workspace plugin, over the end-to-end scenario. Each question checks the
+  tools the agent called, that it took no more calls than a good answer needs,
+  what its answer says, and, for writes, what changed in Yeti. Tool names and
+  descriptions are the interface an agent actually reads, so changes to them
+  are measured, not guessed. They run on demand, not in CI:
+  `YETI_URL=... YETI_API_KEY=... go test -tags evals -run Evals -v ./yeti/`;
   `GOYETI_EVAL_MODEL` picks the model.
 
 ## Server-side changes that would help

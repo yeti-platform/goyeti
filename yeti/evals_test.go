@@ -1,15 +1,15 @@
 //go:build evals
 
-// Evals: analyst questions put to an agent that has only yeti mcp's tools,
+// Evals: analyst questions put to an agent that has yeti mcp's tools,
 // checking the tools it calls and its answer. Tool names and descriptions are
 // what an agent actually reads, so changes to them are measured here rather
-// than guessed. Each run seeds the end-to-end scenario and costs a few cents
-// of model calls per question:
+// than guessed. Each run seeds the end-to-end scenario:
 //
 //	YETI_URL=... YETI_API_KEY=... go test -tags evals -run Evals -v ./yeti/
 //
-// They run Claude Code (claude -p), logged in or with ANTHROPIC_API_KEY.
-// GOYETI_EVAL_MODEL picks the model; the default is Claude Code's.
+// They run Antigravity CLI (agy -p) with yeti mcp exposed through a
+// workspace-scoped plugin in an isolated temporary directory.
+// GOYETI_EVAL_MODEL picks the model; the default is agy's own.
 package yeti
 
 import (
@@ -49,13 +49,13 @@ type evalCase struct {
 type agentRun struct {
 	calls  []string
 	answer string
-	cost   float64
+	tokens int
 }
 
 func TestEvals(t *testing.T) {
 	c := liveClient(t)
-	if _, err := exec.LookPath("claude"); err != nil {
-		t.Skip("the evals run Claude Code: install claude")
+	if _, err := exec.LookPath("agy"); err != nil {
+		t.Skip("the evals run Antigravity CLI: install agy")
 	}
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -125,17 +125,17 @@ func TestEvals(t *testing.T) {
 	}
 
 	var mu sync.Mutex
-	var total float64
+	var totalTokens int
 	passed := 0
 	t.Run("questions", func(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
-				run := askAgent(t, binary, dir, tc)
+				run := askAgent(t, binary, tc)
 				mu.Lock()
-				total += run.cost
+				totalTokens += run.tokens
 				mu.Unlock()
-				t.Logf("calls %v, $%.3f\n%s", run.calls, run.cost, run.answer)
+				t.Logf("calls %v, %d tokens\n%s", run.calls, run.tokens, run.answer)
 				gradeRun(t, tc, run)
 				if tc.check != nil {
 					tc.check(t)
@@ -148,7 +148,7 @@ func TestEvals(t *testing.T) {
 			})
 		}
 	})
-	t.Logf("%d of %d questions passed, $%.2f", passed, len(cases), total)
+	t.Logf("%d of %d questions passed, %d tokens", passed, len(cases), totalTokens)
 }
 
 func gradeRun(t *testing.T, tc evalCase, run agentRun) {
@@ -169,36 +169,42 @@ func gradeRun(t *testing.T, tc evalCase, run agentRun) {
 	}
 }
 
-// askAgent puts a question to Claude Code with yeti mcp, serving tc.tier, as
-// its only tools.
-func askAgent(t *testing.T, binary, dir string, tc evalCase) agentRun {
+// askAgent puts a question to Antigravity CLI (agy -p) with yeti mcp exposed
+// through a workspace-scoped plugin in an isolated temporary directory.
+func askAgent(t *testing.T, binary string, tc evalCase) agentRun {
 	t.Helper()
-	config := filepath.Join(dir, tc.tier+".json")
-	data, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"yeti": map[string]any{
+	work := t.TempDir()
+	pluginName := "yeti-eval-" + tc.tier
+	pluginDir := filepath.Join(work, ".agents", "plugins", pluginName)
+	if err := os.MkdirAll(pluginDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginDir, "plugin.json"), []byte(fmt.Sprintf(`{"name":%q}`, pluginName)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mcpData, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"yeti": map[string]any{
 		"command": binary, "args": []string{"mcp", "--tier", tc.tier},
 		"env": map[string]string{"YETI_URL": os.Getenv("YETI_URL"), "YETI_API_KEY": os.Getenv("YETI_API_KEY"),
 			"YETI_AGENT_NAME": "goyeti-eval"},
 	}}})
 	// The configuration holds the API key.
-	if err := os.WriteFile(config, data, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(pluginDir, "mcp_config.json"), mcpData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"-p", tc.question, "--mcp-config", config, "--strict-mcp-config", "--setting-sources", "",
-		"--tools", "", "--allowedTools", "mcp__yeti__*", "--output-format", "stream-json", "--verbose",
-		"--max-turns", "12", "--max-budget-usd", "0.5"}
+	args := []string{"-p", tc.question, "--output-format", "stream-json",
+		"--disable-slash-commands", "--dangerously-skip-permissions"}
 	if model := os.Getenv("GOYETI_EVAL_MODEL"); model != "" {
 		args = append(args, "--model", model)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "claude", args...)
-	// An empty directory: no CLAUDE.md or project settings reach the agent.
-	cmd.Dir = t.TempDir()
+	cmd := exec.CommandContext(ctx, "agy", args...)
+	cmd.Dir = work
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("claude: %v\n%s", err, stderr.String())
+		t.Fatalf("agy: %v\n%s", err, stderr.String())
 	}
 
 	var run agentRun
@@ -206,31 +212,38 @@ func askAgent(t *testing.T, binary, dir string, tc evalCase) agentRun {
 	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	for scanner.Scan() {
 		var event struct {
-			Type    string `json:"type"`
-			Message struct {
-				Content []struct {
-					Type string `json:"type"`
-					Name string `json:"name"`
-				} `json:"content"`
-			} `json:"message"`
-			Result  string  `json:"result"`
-			IsError bool    `json:"is_error"`
-			Cost    float64 `json:"total_cost_usd"`
+			Event      string `json:"event"`
+			StepUpdate *struct {
+				State    string `json:"state"`
+				ToolName string `json:"tool_name"`
+				ToolInfo *struct {
+					Parameters struct {
+						ToolName string `json:"ToolName"`
+					} `json:"parameters"`
+				} `json:"tool_info"`
+			} `json:"step_update"`
+			Result *struct {
+				Status   string `json:"status"`
+				Response string `json:"response"`
+				Usage    struct {
+					TotalTokens int `json:"total_tokens"`
+				} `json:"usage"`
+			} `json:"result"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &event) != nil {
 			continue
 		}
-		switch event.Type {
-		case "assistant":
-			for _, block := range event.Message.Content {
-				if block.Type == "tool_use" {
-					run.calls = append(run.calls, strings.TrimPrefix(block.Name, "mcp__yeti__"))
-				}
+		switch event.Event {
+		case "step_update":
+			if s := event.StepUpdate; s != nil && s.State == "DONE" && s.ToolName == "call_mcp_tool" && s.ToolInfo != nil && s.ToolInfo.Parameters.ToolName != "" {
+				run.calls = append(run.calls, s.ToolInfo.Parameters.ToolName)
 			}
 		case "result":
-			run.answer, run.cost = event.Result, event.Cost
-			if event.IsError {
-				t.Errorf("the agent's run ended in an error: %s", event.Result)
+			if r := event.Result; r != nil {
+				run.answer, run.tokens = r.Response, r.Usage.TotalTokens
+				if r.Status != "SUCCESS" {
+					t.Errorf("the agent's run ended with status %s: %s", r.Status, r.Response)
+				}
 			}
 		}
 	}
